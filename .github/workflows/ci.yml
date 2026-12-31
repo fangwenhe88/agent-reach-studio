@@ -1,0 +1,51 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install frontend tooling
+        run: npm ci --no-audit --no-fund
+
+      - name: Type-check frontend
+        run: npm run typecheck
+
+      - name: Build frontend bundle
+        run: npm run build
+
+      - name: Check web/dist/app.js is committed and up to date
+        run: |
+          if ! git diff --quiet -- web/dist/app.js; then
+            echo "::error::web/dist/app.js is stale — run 'npm run build' and commit the result."
+            git diff --stat -- web/dist/app.js
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./...
+
+      - name: go build
+        run: go build -o reach-studio .

@@ -1,0 +1,205 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// writeFakeReachAPI creates a tiny shell script that mimics the agent-reach CLI
+// for API-level tests.
+func writeFakeReachAPI(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "agent-reach")
+	script := `#!/bin/sh
+case "$1" in
+  version) echo '{"schema_version":1,"ok":true,"action":"version","result":{"version":"9.9.9","install_method":"uv"},"error":null}' ;;
+  channels) echo '{"schema_version":1,"ok":true,"channels":[{"name":"demo","description":"演示渠道","level":"default","login":null,"actions":[{"name":"search","help":"搜索","usage":"agent-reach demo search <query>","params":[{"name":"query","help":"关键词","required":true,"type":"str","default":null}],"backends":["public"],"public_web":[]}]}]}' ;;
+  doctor) echo '{"schema_version":1,"ok":true,"action":"doctor","result":{"version":"9.9.9","channels":[{"channel":"demo","level":"default","status":"ready","problems":[],"hint":"","regressed":false}],"tools":[]},"error":null}' ;;
+  check) echo '{"schema_version":1,"ok":true,"action":"check","result":{"channel":"demo","status":"ready"},"error":null}' ;;
+  *) echo '{"schema_version":1,"ok":true,"channel":"demo","action":"search","backend":"public","items":[{"title":"结果","url":"https://example.com","author":"","published_at":"","text":"hello"}],"meta":{"elapsed_ms":3},"error":null}' ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+func newTestServer(t *testing.T) (*httptest.Server, *App) {
+	t.Helper()
+	app, err := NewApp("test-version", writeFakeReachAPI(t), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	return httptest.NewServer(app.routes()), app
+}
+
+func doJSON(t *testing.T, method, url string, in any, out any) int {
+	t.Helper()
+	var body *bytes.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = bytes.NewReader(b)
+	} else {
+		body = bytes.NewReader(nil)
+	}
+	req, err := http.NewRequest(method, url, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if out != nil {
+		_ = json.NewDecoder(resp.Body).Decode(out)
+	}
+	return resp.StatusCode
+}
+
+type apiJob struct {
+	ID     string          `json:"id"`
+	Status string          `json:"status"`
+	Error  string          `json:"error"`
+	Result json.RawMessage `json:"result"`
+}
+
+func waitJob(t *testing.T, base, id string) apiJob {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		var j apiJob
+		if code := doJSON(t, "GET", base+"/api/jobs/"+id, nil, &j); code != 200 {
+			t.Fatalf("GET job status = %d", code)
+		}
+		if j.Status != "running" {
+			return j
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	t.Fatalf("job %s did not finish in time", id)
+	return apiJob{}
+}
+
+func TestAPIFlow(t *testing.T) {
+	srv, _ := newTestServer(t)
+	defer srv.Close()
+
+	// overview
+	var ov overviewResponse
+	if code := doJSON(t, "GET", srv.URL+"/api/overview", nil, &ov); code != 200 {
+		t.Fatalf("overview status = %d", code)
+	}
+	if !ov.Reach.Found || ov.Reach.Version != "9.9.9" || ov.Studio.Version != "test-version" {
+		t.Fatalf("unexpected overview: %+v", ov)
+	}
+	if ov.Doctor == nil || len(ov.Doctor.Channels) != 1 || ov.Doctor.Channels[0].Status != "ready" {
+		t.Fatalf("unexpected doctor in overview: %+v", ov.Doctor)
+	}
+
+	// catalog
+	var cat Catalog
+	if code := doJSON(t, "GET", srv.URL+"/api/catalog", nil, &cat); code != 200 {
+		t.Fatalf("catalog status = %d", code)
+	}
+	if cat.Channel("demo") == nil {
+		t.Fatalf("catalog missing demo channel: %+v", cat)
+	}
+
+	// run -> job -> result
+	var job apiJob
+	if code := doJSON(t, "POST", srv.URL+"/api/run", map[string]any{
+		"channel": "demo", "action": "search", "params": map[string]string{"query": "abc"},
+	}, &job); code != 202 {
+		t.Fatalf("run status = %d", code)
+	}
+	done := waitJob(t, srv.URL, job.ID)
+	var runRes CLIResult
+	_ = json.Unmarshal(done.Result, &runRes)
+	if done.Status != "done" || runRes.Envelope == nil || !runRes.Envelope.OK || len(runRes.Envelope.Items) != 1 {
+		t.Fatalf("unexpected run job: %+v (result %s)", done, done.Result)
+	}
+
+	// missing required param is rejected synchronously
+	var errResp map[string]string
+	if code := doJSON(t, "POST", srv.URL+"/api/run", map[string]any{
+		"channel": "demo", "action": "search", "params": map[string]string{},
+	}, &errResp); code != 400 {
+		t.Fatalf("missing param status = %d, want 400", code)
+	}
+	if code := doJSON(t, "POST", srv.URL+"/api/check", map[string]string{"channel": "../bad"}, &errResp); code != 400 {
+		t.Fatalf("invalid channel status = %d, want 400", code)
+	}
+
+	// history has the run
+	var hist struct {
+		Records []HistoryRecord `json:"records"`
+	}
+	if code := doJSON(t, "GET", srv.URL+"/api/history?limit=5", nil, &hist); code != 200 || len(hist.Records) != 1 {
+		t.Fatalf("history status = %d, records = %+v", code, hist.Records)
+	}
+	if hist.Records[0].Channel != "demo" || hist.Records[0].Count != 1 {
+		t.Fatalf("unexpected history record: %+v", hist.Records[0])
+	}
+
+	// watches: create, list, run, runs, delete
+	var w Watch
+	if code := doJSON(t, "POST", srv.URL+"/api/watches", map[string]any{
+		"name": "demo watch", "channel": "demo", "action": "search",
+		"params": map[string]string{"query": "abc"}, "daily_at": "09:00",
+	}, &w); code != 200 || w.ID == "" {
+		t.Fatalf("create watch status = %d, watch = %+v", code, w)
+	}
+	var list struct {
+		Watches []*Watch `json:"watches"`
+	}
+	if code := doJSON(t, "GET", srv.URL+"/api/watches", nil, &list); code != 200 || len(list.Watches) != 1 {
+		t.Fatalf("list watches status = %d, watches = %+v", code, list.Watches)
+	}
+	if code := doJSON(t, "POST", srv.URL+"/api/watches/"+w.ID+"/run", map[string]any{}, &job); code != 202 {
+		t.Fatalf("watch run status = %d", code)
+	}
+	wdone := waitJob(t, srv.URL, job.ID)
+	var watchRes WatchRunResult
+	_ = json.Unmarshal(wdone.Result, &watchRes)
+	if wdone.Status != "done" || !watchRes.OK || watchRes.Count != 1 || watchRes.NewCount != 1 {
+		t.Fatalf("unexpected watch run job: %+v (result %s)", wdone, wdone.Result)
+	}
+	var runs struct {
+		Runs []RunRecord `json:"runs"`
+	}
+	if code := doJSON(t, "GET", srv.URL+"/api/watches/"+w.ID+"/runs", nil, &runs); code != 200 || len(runs.Runs) != 1 || runs.Runs[0].NewCount != 1 {
+		t.Fatalf("runs status = %d, runs = %+v", code, runs.Runs)
+	}
+	if code := doJSON(t, "DELETE", srv.URL+"/api/watches/"+w.ID, nil, nil); code != 200 {
+		t.Fatalf("delete watch status = %d", code)
+	}
+	if code := doJSON(t, "GET", srv.URL+"/api/watches", nil, &list); code != 200 || len(list.Watches) != 0 {
+		t.Fatalf("watches after delete = %+v", list.Watches)
+	}
+
+	// security headers are present
+	resp, err := http.Get(srv.URL + "/api/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Content-Security-Policy") == "" {
+		t.Fatalf("missing security headers: %v", resp.Header)
+	}
+}

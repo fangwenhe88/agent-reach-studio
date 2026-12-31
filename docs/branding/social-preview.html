@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Reach Studio — social preview</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1280px; height: 640px; overflow: hidden;
+    font-family: -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    color: #e7eef7;
+    background:
+      radial-gradient(720px 420px at 82% 18%, rgba(45, 212, 168, 0.22), transparent 62%),
+      radial-gradient(640px 420px at 12% 100%, rgba(91, 157, 255, 0.16), transparent 60%),
+      #080c12;
+    position: relative;
+  }
+  .grid {
+    position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: linear-gradient(180deg, rgba(0,0,0,0.8), transparent 80%);
+  }
+  .left { position: absolute; left: 64px; top: 78px; width: 520px; }
+  .brand { display: flex; align-items: center; gap: 16px; }
+  .logo {
+    width: 64px; height: 64px; border-radius: 18px;
+    background: linear-gradient(140deg, rgba(45,212,168,0.24), rgba(91,157,255,0.16));
+    border: 1px solid rgba(45,212,168,0.45);
+    display: grid; place-items: center;
+  }
+  .logo svg { width: 34px; height: 34px; fill: none; stroke: #2dd4a8; stroke-width: 2.4; stroke-linecap: round; }
+  h1 { margin: 0; font-size: 60px; letter-spacing: -0.5px; line-height: 1; font-weight: 760; }
+  .kicker { margin-top: 26px; font-size: 24px; color: #c6d5e6; font-weight: 600; }
+  .kicker em { color: #2dd4a8; font-style: normal; }
+  .chips { margin-top: 26px; display: flex; flex-wrap: wrap; gap: 10px; }
+  .chip {
+    font-size: 16px; padding: 6px 14px; border-radius: 99px;
+    border: 1px solid #243447; background: rgba(15,22,33,0.85); color: #b8c9db;
+  }
+  .url { margin-top: 30px; font-size: 17px; color: #7f93aa; font-family: ui-monospace, Menlo, monospace; }
+  .url b { color: #cfe3f7; font-weight: 600; }
+  .shot {
+    position: absolute; right: -70px; top: 86px; width: 720px; height: 470px;
+    border-radius: 16px; overflow: hidden;
+    border: 1px solid rgba(110, 150, 190, 0.35);
+    box-shadow: 0 40px 90px rgba(0, 0, 0, 0.65), 0 0 0 10px rgba(255,255,255,0.025);
+    transform: rotate(-2deg);
+    background: #0b1119;
+  }
+  .shot img { width: 100%; height: 100%; object-fit: cover; object-position: left top; display: block; }
+  .glow { position: absolute; right: 60px; top: 60px; width: 560px; height: 520px; background: radial-gradient(closest-side, rgba(45,212,168,0.18), transparent); filter: blur(10px); }
+</style>
+</head>
+<body>
+  <div class="grid"></div>
+  <div class="glow"></div>
+  <div class="left">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+      </div>
+      <h1>Reach Studio</h1>
+    </div>
+    <div class="kicker">给 <em>Agent-Reach</em> 的本地 Web 控制台</div>
+    <div class="chips">
+      <span class="chip">14 渠道状态</span>
+      <span class="chip">一键体检</span>
+      <span class="chip">搜索台</span>
+      <span class="chip">每日监控 · 只报新增</span>
+      <span class="chip">单二进制 · 本地运行</span>
+    </div>
+    <div class="url">github.com/<b>fangwenhe88/agent-reach-studio</b></div>
+  </div>
+  <div class="shot"><img src="../screenshots/overview.png" alt="Reach Studio overview" /></div>
+</body>
+</html>
