@@ -2,9 +2,9 @@
 
 简体中文 | [English](README.en.md)
 
-**给 [Agent-Reach](https://github.com/Panniantong/Agent-Reach) 的本地 Web 控制台。**
+**打开浏览器，搜遍 14 个平台；每天只把新出现的内容推给你。**
 
-不用再背一堆 CLI 命令、翻 JSON 输出：打开浏览器，14 个渠道的状态一目了然，点几下就能搜推特 / Reddit / YouTube / B 站 / 小红书 / GitHub……再把常看的搜索存成每日监控，只把**新出现**的内容推给你。
+这是一个本地 Web 控制台，基于开源项目 [Agent-Reach](https://github.com/Panniantong/Agent-Reach) 构建：不用再背一堆 CLI 命令、翻 JSON 输出，点几下就能搜推特 / Reddit / YouTube / B 站 / 小红书 / GitHub……再把常看的搜索存成每日监控，只把**新出现**的内容推给你。
 
 > 这是一个非官方社区项目（Unofficial community project），与 Agent-Reach 官方无隶属关系。
 > Reach Studio 不重新实现任何抓取逻辑：它调用你本机的 `agent-reach` CLI、读取同一份 `~/.agent-reach` 状态，和命令行完全同步。

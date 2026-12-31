@@ -2,9 +2,9 @@
 
 [简体中文](README.md) | English
 
-**A local web console for [Agent-Reach](https://github.com/Panniantong/Agent-Reach).**
+**Open a browser, search 14 platforms in one place — and get a daily digest of only what's new.**
 
-No more memorizing CLI flags or reading raw JSON: open a browser, see the status of all 14 channels at a glance, click a few times to search X / Reddit / YouTube / Bilibili / Xiaohongshu / GitHub and more — then save any search as a daily watch that only reports **new** items.
+A local web console built on top of [Agent-Reach](https://github.com/Panniantong/Agent-Reach): no more memorizing CLI flags or reading raw JSON. See the status of all 14 channels at a glance, click a few times to search X / Reddit / YouTube / Bilibili / Xiaohongshu / GitHub and more — then save any search as a daily watch that only reports **new** items.
 
 > Unofficial community project. Not affiliated with Agent-Reach.
 > Reach Studio does not re-implement any scraping: it shells out to the official `agent-reach` CLI and reads the same `~/.agent-reach` state, so the web UI and the terminal stay in sync.
