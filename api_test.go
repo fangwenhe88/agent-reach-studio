@@ -203,3 +203,78 @@ func TestAPIFlow(t *testing.T) {
 		t.Fatalf("missing security headers: %v", resp.Header)
 	}
 }
+
+func TestWatchImport(t *testing.T) {
+	srv, _ := newTestServer(t)
+	defer srv.Close()
+
+	var res struct {
+		Imported int      `json:"imported"`
+		Skipped  []string `json:"skipped"`
+	}
+	code := doJSON(t, "POST", srv.URL+"/api/watches/import", map[string]any{"watches": []map[string]any{
+		{"id": "w_old", "name": "雷达", "channel": "demo", "action": "search", "params": map[string]string{"query": "ai"}, "daily_at": "08:30", "webhook": "https://example.com/hook", "seen": []string{"https://example.com/old"}, "last_count": 9},
+		{"name": "bad channel", "channel": "nope", "action": "search"},
+		{"name": "bad time", "channel": "demo", "action": "search", "params": map[string]string{"query": "x"}, "daily_at": "25:00"},
+		{"name": "missing param", "channel": "demo", "action": "search", "params": map[string]string{}},
+	}}, &res)
+	if code != 200 || res.Imported != 1 || len(res.Skipped) != 3 {
+		t.Fatalf("import status = %d, res = %+v", code, res)
+	}
+
+	var list struct {
+		Watches []*Watch `json:"watches"`
+	}
+	if code := doJSON(t, "GET", srv.URL+"/api/watches", nil, &list); code != 200 || len(list.Watches) != 1 {
+		t.Fatalf("list status = %d, watches = %+v", code, list.Watches)
+	}
+	w := list.Watches[0]
+	if w.ID == "w_old" || w.ID == "" || w.Name != "雷达" || w.DailyAt != "08:30" || w.Webhook != "https://example.com/hook" {
+		t.Fatalf("imported watch not re-created cleanly: %+v", w)
+	}
+	if len(w.Seen) != 0 || w.LastCount != 0 || w.LastRunAt != nil {
+		t.Fatalf("imported watch leaked run state: %+v", w)
+	}
+
+	if code := doJSON(t, "POST", srv.URL+"/api/watches/import", map[string]any{"watches": []any{}}, nil); code != 400 {
+		t.Fatalf("empty import status = %d, want 400", code)
+	}
+}
+
+func TestWebhookTestEndpoint(t *testing.T) {
+	srv, _ := newTestServer(t)
+	defer srv.Close()
+
+	got := make(chan map[string]any, 1)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		got <- body
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hook.Close()
+
+	var okResp struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if code := doJSON(t, "POST", srv.URL+"/api/webhook/test", map[string]string{"url": hook.URL}, &okResp); code != 200 || !okResp.OK {
+		t.Fatalf("webhook test status = %d, resp = %+v", code, okResp)
+	}
+	select {
+	case body := <-got:
+		items, _ := body["items"].([]any)
+		if len(items) != 1 || body["title"] != "Reach Studio 测试" {
+			t.Fatalf("unexpected generic webhook payload: %+v", body)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("webhook receiver did not get the test message")
+	}
+
+	if code := doJSON(t, "POST", srv.URL+"/api/webhook/test", map[string]string{"url": "ftp://example.com/x"}, &okResp); code != 400 {
+		t.Fatalf("bad scheme status = %d, want 400", code)
+	}
+	if code := doJSON(t, "POST", srv.URL+"/api/webhook/test", map[string]string{"url": "http://127.0.0.1:1/nope"}, &okResp); code != 502 || okResp.OK {
+		t.Fatalf("unreachable webhook status = %d, resp = %+v", code, okResp)
+	}
+}

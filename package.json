@@ -1,7 +1,7 @@
 {
   "name": "reach-studio-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Frontend for Reach Studio — bundled with esbuild and embedded into the Go binary.",
   "scripts": {
     "build": "esbuild web/app.ts --bundle --format=iife --target=es2020 --minify --legal-comments=none --outfile=web/dist/app.js",

@@ -32,8 +32,10 @@ A local web console built on top of [Agent-Reach](https://github.com/Panniantong
 - **Channel overview** — enabled / verified-ready / needs-attention counts at a glance; one-click `check` and jump-to-playground on every channel card.
 - **One-click doctor** — triggers `agent-reach doctor` from the browser and shows each channel's problems with the official hint.
 - **Channel management** — enable (`add`) / remove (`remove`) channels; for channels that need login, copy `agent-reach login <channel>` or open it in a terminal.
-- **Search Playground** — parameter forms are generated from the `agent-reach channels` catalog, and results are rendered as readable cards: title, author, time, snippet, link.
-- **Daily Watches** — save any search as a watch: runs every day at a fixed time, reports only **new** items, keeps run history, and can push to Feishu / DingTalk or any JSON webhook.
+- **Search Playground** — parameter forms are generated from the `agent-reach channels` catalog, and results are rendered as readable cards: title, author, time, snippet, link. Filter results by keyword, copy one item's title and link, copy all links, or export CSV / Markdown.
+- **Daily Watches** — save any search as a watch: runs every day at a fixed time, reports only **new** items, keeps run history, and can push to Feishu / DingTalk or any JSON webhook — with a "send test message" button. Any watch can be duplicated with one click.
+- **Errors tell you what to do next** — expired login, channel not enabled, rate limits or timeouts come with a one-click fix button (open login window / enable channel) or a concrete next step instead of a bare error code.
+- **Backup & migration** — export your watches as JSON from Settings and import them on another machine; only settings are included, never credentials or the seen ledger.
 - **Local-first** — listens on `127.0.0.1` only, no network calls of its own, no telemetry, never stores credentials; logins still happen inside Agent-Reach's own browser profile.
 - **Single binary** — Go standard library + embedded frontend; `go build` produces one executable for Windows, macOS and Linux.
 
@@ -97,7 +99,7 @@ reach-studio
 It prints the console URL and opens your browser:
 
 ```text
-  Reach Studio v0.1.0
+  Reach Studio v0.2.0
   Local console : http://127.0.0.1:30142
   Agent-Reach   : /home/you/.local/bin/agent-reach
   Data          : /home/you/.reach-studio

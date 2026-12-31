@@ -70,9 +70,11 @@ func (a *App) routes() http.Handler {
 
 	mux.HandleFunc("GET /api/watches", a.handleWatchesList)
 	mux.HandleFunc("POST /api/watches", a.handleWatchSave)
+	mux.HandleFunc("POST /api/watches/import", a.handleWatchImport)
 	mux.HandleFunc("DELETE /api/watches/{id}", a.handleWatchDelete)
 	mux.HandleFunc("POST /api/watches/{id}/run", a.handleWatchRun)
 	mux.HandleFunc("GET /api/watches/{id}/runs", a.handleWatchRuns)
+	mux.HandleFunc("POST /api/webhook/test", a.handleWebhookTest)
 
 	mux.Handle("GET /", staticHandler())
 
@@ -392,28 +394,35 @@ func (a *App) handleWatchesList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"watches": list})
 }
 
+// validateWatch checks channel/action/params against the catalog when it is
+// available. An unavailable catalog is not fatal: the watch still saves and
+// will be validated at run time.
+func (a *App) validateWatch(ctx context.Context, in *Watch) error {
+	cat, err := a.loadCatalog(ctx, false)
+	if err != nil {
+		return nil
+	}
+	ch := cat.Channel(in.Channel)
+	if ch == nil {
+		return fmt.Errorf("unknown channel %q", in.Channel)
+	}
+	act := ch.Action(in.Action)
+	if act == nil {
+		return fmt.Errorf("unknown action %q for channel %s", in.Action, in.Channel)
+	}
+	_, err = buildActionArgs(ch, act, in.Params, in.Backend, 0)
+	return err
+}
+
 func (a *App) handleWatchSave(w http.ResponseWriter, r *http.Request) {
 	var in Watch
 	if err := readBody(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	// Validate channel/action against the catalog when it is available.
-	if cat, err := a.loadCatalog(r.Context(), false); err == nil {
-		ch := cat.Channel(in.Channel)
-		if ch == nil {
-			writeErr(w, http.StatusBadRequest, fmt.Errorf("unknown channel %q", in.Channel))
-			return
-		}
-		act := ch.Action(in.Action)
-		if act == nil {
-			writeErr(w, http.StatusBadRequest, fmt.Errorf("unknown action %q for channel %s", in.Action, in.Channel))
-			return
-		}
-		if _, err := buildActionArgs(ch, act, in.Params, in.Backend, 0); err != nil {
-			writeErr(w, http.StatusBadRequest, err)
-			return
-		}
+	if err := a.validateWatch(r.Context(), &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
 	}
 	if strings.TrimSpace(in.Name) == "" {
 		in.Name = in.Channel + " " + in.Action
@@ -424,6 +433,89 @@ func (a *App) handleWatchSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)
+}
+
+// handleWatchImport creates new watches from an exported JSON backup. Only the
+// definition fields are read: ids, run state and the seen ledger are ignored
+// so importing never overwrites existing watches or suppresses old items.
+func (a *App) handleWatchImport(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Watches []*Watch `json:"watches"`
+	}
+	if err := readBody(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if len(in.Watches) == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("no watches to import"))
+		return
+	}
+	if len(in.Watches) > 200 {
+		writeErr(w, http.StatusBadRequest, errors.New("too many watches in one import (max 200)"))
+		return
+	}
+	imported := 0
+	skipped := []string{}
+	for i, src := range in.Watches {
+		if src == nil {
+			continue
+		}
+		clean := &Watch{
+			Name:    strings.TrimSpace(src.Name),
+			Channel: src.Channel,
+			Action:  src.Action,
+			Params:  src.Params,
+			Backend: src.Backend,
+			DailyAt: src.DailyAt,
+			Webhook: src.Webhook,
+		}
+		label := fmt.Sprintf("#%d %s", i+1, clean.Name)
+		if err := a.validateWatch(r.Context(), clean); err != nil {
+			skipped = append(skipped, label+": "+err.Error())
+			continue
+		}
+		if clean.Name == "" {
+			clean.Name = clean.Channel + " " + clean.Action
+		}
+		if _, err := a.watches.Save(clean); err != nil {
+			skipped = append(skipped, label+": "+err.Error())
+			continue
+		}
+		imported++
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"imported": imported, "skipped": skipped})
+}
+
+// handleWebhookTest sends one sample notification so users can verify their
+// Feishu / DingTalk / generic webhook before relying on a scheduled run.
+func (a *App) handleWebhookTest(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		URL string `json:"url"`
+	}
+	if err := readBody(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	url := strings.TrimSpace(in.URL)
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		writeErr(w, http.StatusBadRequest, errors.New("webhook must be an http(s) URL"))
+		return
+	}
+	sample := []Item{{
+		Title: "Reach Studio 测试消息",
+		URL:   "https://github.com/fangwenhe88/agent-reach-studio",
+		Text:  "收到这条消息说明 Webhook 配置成功：以后监控发现新内容，会按这个格式推送给你。",
+	}}
+	ok, err := sendWebhook(r.Context(), url, "Reach Studio 测试", sample)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if !ok {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "webhook did not accept the message"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (a *App) handleWatchDelete(w http.ResponseWriter, r *http.Request) {

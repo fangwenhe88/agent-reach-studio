@@ -26,8 +26,8 @@ import (
 	"time"
 )
 
-// version is overridden at build time with -ldflags "-X main.version=v0.1.0".
-var version = "0.1.0-dev"
+// version is overridden at build time with -ldflags "-X main.version=v0.2.0".
+var version = "0.2.0-dev"
 
 //go:embed web
 var webFS embed.FS

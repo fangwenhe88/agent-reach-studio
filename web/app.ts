@@ -13,6 +13,7 @@ interface ExploreState {
   result: Json | null;
   error: string | null;
   running: boolean;
+  filter: string;
 }
 
 interface WatchForm {
@@ -47,7 +48,7 @@ const state: {
   catalogError: null,
   watches: [],
   history: [],
-  explore: { channel: '', action: '', params: {}, backend: '', jobId: null, result: null, error: null, running: false },
+  explore: { channel: '', action: '', params: {}, backend: '', jobId: null, result: null, error: null, running: false, filter: '' },
   watchForm: null,
   runs: {},
   jobs: {},
@@ -565,6 +566,154 @@ function emptyResultHint(): string {
     </div>`;
 }
 
+function fmtStamp(d = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
+function downloadFile(name: string, content: string, mime: string): void {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function safeFileName(s: string): string {
+  return String(s || 'result').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'result';
+}
+
+function exploreItems(): Json[] {
+  return state.explore.result?.envelope?.items || [];
+}
+
+function visibleExploreItems(): { it: Json; idx: number }[] {
+  const q = (state.explore.filter || '').trim().toLowerCase();
+  const out: { it: Json; idx: number }[] = [];
+  exploreItems().forEach((it: Json, idx: number) => {
+    if (!q) {
+      out.push({ it, idx });
+      return;
+    }
+    const hay = [it.title, it.text, it.author, it.url, it.published_at]
+      .map((x) => String(x || ''))
+      .join(' ')
+      .toLowerCase();
+    if (hay.includes(q)) out.push({ it, idx });
+  });
+  return out;
+}
+
+function exploreItemHTML(it: Json, i: number): string {
+  return `<article class="item">
+      <div class="item-index">${i + 1}</div>
+      <div class="item-body">
+        <div class="item-title">${
+          it.url
+            ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title || it.url)}</a>`
+            : esc(it.title || '(无标题)')
+        }</div>
+        ${it.author || it.published_at ? `<div class="item-meta">${it.author ? esc(it.author) : ''}${it.author && it.published_at ? ' · ' : ''}${it.published_at ? esc(it.published_at) : ''}</div>` : ''}
+        ${it.text ? `<div class="item-text">${esc(it.text)}</div>` : ''}
+        ${it.url ? `<div class="item-url">${esc(it.url)}</div>` : ''}
+        <div class="item-actions">
+          <button class="btn btn-sm btn-ghost" type="button" data-act="copy-item" data-idx="${i}">复制标题和链接</button>
+        </div>
+      </div>
+    </article>`;
+}
+
+function exploreItemsHTML(): string {
+  if (!exploreItems().length) return `<div class="empty small">这次查询没有返回条目。</div>`;
+  const vis = visibleExploreItems();
+  if (!vis.length) return `<div class="empty small">没有匹配「${esc(state.explore.filter)}」的条目。</div>`;
+  return vis.map(({ it, idx }) => exploreItemHTML(it, idx)).join('');
+}
+
+function applyExploreFilter(): void {
+  const box = $('#ex-items');
+  if (box) box.innerHTML = exploreItemsHTML();
+  const count = $('#ex-count');
+  if (count) count.textContent = `${visibleExploreItems().length} / ${exploreItems().length} 条`;
+}
+
+function csvCell(v: unknown): string {
+  let s = String(v ?? '');
+  // Guard against spreadsheet formula injection when the file is opened in Excel / Numbers.
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+
+function exportExploreCSV(): void {
+  const ex = state.explore;
+  const rows = visibleExploreItems().map(({ it }) =>
+    [it.title, it.url, it.author, it.published_at, it.text].map(csvCell).join(','),
+  );
+  const csv = '\ufeff' + ['"标题","链接","作者","发布时间","正文"'].concat(rows).join('\r\n') + '\r\n';
+  downloadFile(
+    `reach-studio-${safeFileName(ex.channel)}-${safeFileName(ex.action)}-${fmtStamp()}.csv`,
+    csv,
+    'text/csv;charset=utf-8',
+  );
+  toast(`已导出 ${rows.length} 条 CSV`, 'ok');
+}
+
+function mdEscape(s: unknown): string {
+  return String(s ?? '')
+    .replace(/([\\\[\]])/g, '\\$1')
+    .replace(/\s*\n+\s*/g, ' ');
+}
+
+function exportExploreMD(): void {
+  const ex = state.explore;
+  const items = visibleExploreItems();
+  const lines: string[] = [`# ${ex.channel} · ${ex.action} 结果`, ''];
+  lines.push(`- 导出时间：${new Date().toLocaleString()}`);
+  lines.push(`- 条数：${items.length}${ex.filter ? `（当前筛选：${ex.filter}）` : ''}`);
+  lines.push('');
+  items.forEach(({ it }, n) => {
+    const title = mdEscape(it.title || it.url || '(无标题)');
+    lines.push(`${n + 1}. ${it.url ? `[${title}](${it.url})` : title}`);
+    const meta = [it.author, it.published_at].filter(Boolean).join(' · ');
+    if (meta) lines.push(`   - ${meta}`);
+    if (it.text) lines.push(`   > ${mdEscape(it.text)}`);
+    lines.push('');
+  });
+  downloadFile(
+    `reach-studio-${safeFileName(ex.channel)}-${safeFileName(ex.action)}-${fmtStamp()}.md`,
+    lines.join('\n'),
+    'text/markdown;charset=utf-8',
+  );
+  toast(`已导出 ${items.length} 条 Markdown`, 'ok');
+}
+
+// Maps Agent-Reach error codes / messages to a concrete next step. Unknown
+// errors keep the original message and hint only.
+function errorFixHTML(env: Json): string {
+  const code = String(env?.error?.code || '');
+  const msg = String(env?.error?.message || '');
+  const hint = String(env?.error?.hint || '');
+  const channel = String(env?.channel || state.explore.channel || '');
+  const text = `${code} ${msg} ${hint}`.toLowerCase();
+  if (/login|log in|logged|sign in|cookie|unauthor|credential|not authenticated|登录|未授权|凭据/.test(text)) {
+    return `<div class="err-fix"><span>通常是这个渠道还没登录。</span><button class="btn btn-sm btn-primary" type="button" data-act="open-terminal" data-channel="${esc(channel)}">打开登录窗口</button></div>`;
+  }
+  if (/setup|not installed|missing|depend|command not found|未安装|未启用|缺少|依赖/.test(text)) {
+    return `<div class="err-fix"><span>这个渠道还没准备好。</span><button class="btn btn-sm btn-primary" type="button" data-act="add-channel" data-channel="${esc(channel)}">一键启用 / 修复</button></div>`;
+  }
+  if (/rate.?limit|too many requests|throttl|限流|太频繁|频繁/.test(text)) {
+    return `<div class="err-fix"><span>被目标平台限流了：等几分钟再试，或把查询范围调小。</span></div>`;
+  }
+  if (/timeout|timed out|deadline exceeded|超时/.test(text)) {
+    return `<div class="err-fix"><span>这次运行超时了：可以少查一点，或稍后重试。</span></div>`;
+  }
+  return '';
+}
+
 function runResultHTML(res: Json | null, error: string | null): string {
   if (error) return `<div class="panel error-panel"><div class="err-code">运行失败</div><div class="err-msg">${esc(error)}</div></div>`;
   if (!res) return emptyResultHint();
@@ -587,30 +736,27 @@ function runResultHTML(res: Json | null, error: string | null): string {
         <div class="err-code">${esc(err?.code || 'ERROR')}</div>
         <div class="err-msg">${esc(err?.message || 'Agent-Reach 返回了错误')}</div>
         ${err?.hint ? `<div class="err-hint">${esc(err.hint)}</div>` : ''}
+        ${errorFixHTML(env)}
       </div>
     </div>`;
   }
-  const list = items.length
-    ? items
-        .map(
-          (it: Json, i: number) => `
-        <article class="item">
-          <div class="item-index">${i + 1}</div>
-          <div class="item-body">
-            <div class="item-title">${
-              it.url
-                ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title || it.url)}</a>`
-                : esc(it.title || '(无标题)')
-            }</div>
-            ${it.author || it.published_at ? `<div class="item-meta">${it.author ? esc(it.author) : ''}${it.author && it.published_at ? ' · ' : ''}${it.published_at ? esc(it.published_at) : ''}</div>` : ''}
-            ${it.text ? `<div class="item-text">${esc(it.text)}</div>` : ''}
-            ${it.url ? `<div class="item-url">${esc(it.url)}</div>` : ''}
-          </div>
-        </article>`,
-        )
-        .join('')
-    : `<div class="empty small">这次查询没有返回条目。</div>`;
-  return `<div class="panel result-panel">${header}<div class="items">${list}</div></div>`;
+  let body: string;
+  if (!items.length) {
+    body = `<div class="items" id="ex-items">${exploreItemsHTML()}</div>`;
+  } else {
+    const vis = visibleExploreItems().length;
+    body = `<div class="result-tools">
+        <input class="input result-filter" id="ex-filter" type="search" placeholder="筛选：标题 / 作者 / 正文" value="${esc(state.explore.filter)}" autocomplete="off" spellcheck="false" />
+        <span class="muted small" id="ex-count">${vis} / ${items.length} 条</span>
+        <div class="result-tools-actions">
+          <button class="btn btn-sm" type="button" data-act="copy-all-links">复制全部链接</button>
+          <button class="btn btn-sm" type="button" data-act="export-csv">导出 CSV</button>
+          <button class="btn btn-sm" type="button" data-act="export-md">导出 Markdown</button>
+        </div>
+      </div>
+      <div class="items" id="ex-items">${exploreItemsHTML()}</div>`;
+  }
+  return `<div class="panel result-panel">${header}${body}</div>`;
 }
 
 function viewExplore(): string {
@@ -671,6 +817,7 @@ function defaultExploreFromWatch(w: Json): void {
   state.explore.backend = w.backend || '';
   state.explore.result = null;
   state.explore.error = null;
+  state.explore.filter = '';
 }
 
 function openWatchForm(prefill?: Json): void {
@@ -725,10 +872,13 @@ function watchFormHTML(f: WatchForm): string {
           <span class="field-label">每天运行时间<span class="field-help">留空 = 只手动运行</span></span>
           <input class="input" id="wf-daily" type="time" value="${esc(f.daily_at)}" />
         </label>
-        <label class="field">
+        <div class="field">
           <span class="field-label">Webhook<span class="field-help">可选，飞书/钉钉/通用</span></span>
-          <input class="input" id="wf-webhook" type="url" value="${esc(f.webhook)}" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
-        </label>
+          <div class="input-row">
+            <input class="input" id="wf-webhook" type="url" value="${esc(f.webhook)}" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
+            <button class="btn btn-sm" type="button" data-act="test-webhook">发测试</button>
+          </div>
+        </div>
       </div>
       ${f.error ? `<div class="banner banner-err">${esc(f.error)}</div>` : ''}
       <div class="form-actions">
@@ -796,6 +946,7 @@ function viewWatches(): string {
               <button class="btn btn-sm btn-primary" data-act="watch-run" data-id="${esc(w.id)}">${ICONS.play}<span>立即运行</span></button>
               <button class="btn btn-sm" data-act="watch-runs" data-id="${esc(w.id)}">历史</button>
               <button class="btn btn-sm" data-act="watch-edit" data-id="${esc(w.id)}">编辑</button>
+              <button class="btn btn-sm" data-act="watch-duplicate" data-id="${esc(w.id)}">复制一份</button>
               <button class="btn btn-sm btn-danger-ghost" data-act="watch-delete" data-id="${esc(w.id)}">删除</button>
             </div>
             ${state.runs[w.id] !== undefined ? `<div class="runs-wrap">${runsHTML(w.id)}</div>` : ''}
@@ -840,6 +991,14 @@ function viewSettings(): string {
       </ul>
     </div>
     <div class="panel">
+      <div class="panel-title">备份与迁移</div>
+      <p class="muted small">把监控任务导出成 JSON 备份，或者从另一台电脑导进来。只包含任务设置，不含登录态和已读记录；导入会新建任务，不会覆盖现有任务。</p>
+      <div class="form-actions">
+        <button class="btn" type="button" data-act="export-watches" ${state.watches.length ? '' : 'disabled'}>导出监控（JSON）</button>
+        <label class="btn btn-ghost file-btn">导入监控<input type="file" id="import-watches" accept="application/json,.json" hidden /></label>
+      </div>
+    </div>
+    <div class="panel">
       <div class="panel-title">链接</div>
       <div class="links">
         <a class="btn btn-ghost" href="https://github.com/Panniantong/Agent-Reach" target="_blank" rel="noopener">Agent-Reach 仓库 ↗</a>
@@ -881,6 +1040,7 @@ function bindView(): void {
       state.explore.backend = '';
       state.explore.result = null;
       state.explore.error = null;
+      state.explore.filter = '';
       render();
     });
   }
@@ -892,7 +1052,50 @@ function bindView(): void {
       state.explore.backend = '';
       state.explore.result = null;
       state.explore.error = null;
+      state.explore.filter = '';
       render();
+    });
+  }
+  const exFilter = $('#ex-filter') as HTMLInputElement | null;
+  if (exFilter) {
+    exFilter.addEventListener('input', () => {
+      state.explore.filter = exFilter.value;
+      applyExploreFilter();
+    });
+  }
+  const impWatches = $('#import-watches') as HTMLInputElement | null;
+  if (impWatches) {
+    impWatches.addEventListener('change', () => {
+      const file = impWatches.files?.[0];
+      if (!file) return;
+      void file.text().then(async (txt) => {
+        let parsed: Json;
+        try {
+          parsed = JSON.parse(txt);
+        } catch {
+          toast('文件不是有效的 JSON', 'err');
+          return;
+        }
+        const watches = Array.isArray(parsed) ? parsed : parsed?.watches;
+        if (!Array.isArray(watches) || !watches.length) {
+          toast('文件里没有监控任务', 'err');
+          return;
+        }
+        try {
+          const res = await api('POST', '/api/watches/import', { watches });
+          const skipped = res.skipped?.length || 0;
+          toast(
+            `已导入 ${res.imported} 个监控` + (skipped ? `，${skipped} 个跳过（设置不完整）` : ''),
+            skipped ? 'info' : 'ok',
+          );
+          await loadWatches();
+          await loadOverview();
+          render();
+        } catch (e) {
+          toast('导入失败：' + (e as Error).message, 'err');
+        }
+      });
+      impWatches.value = '';
     });
   }
   const exBackend = $('#ex-backend') as HTMLSelectElement | null;
@@ -1054,6 +1257,7 @@ async function handleAction(act: string, el: HTMLElement): Promise<void> {
         state.explore.backend = rec.backend || '';
         state.explore.result = null;
         state.explore.error = null;
+        state.explore.filter = '';
       }
       go('explore');
       if (!state.catalog) await loadCatalog();
@@ -1070,6 +1274,7 @@ async function handleAction(act: string, el: HTMLElement): Promise<void> {
         state.explore.backend = '';
         state.explore.result = null;
         state.explore.error = null;
+        state.explore.filter = '';
       }
       go('explore');
       if (!state.catalog) await loadCatalog();
@@ -1085,6 +1290,7 @@ async function handleAction(act: string, el: HTMLElement): Promise<void> {
       ex.running = true;
       ex.error = null;
       ex.result = null;
+      ex.filter = '';
       render();
       try {
         const job = await api('POST', '/api/run', {
@@ -1185,6 +1391,77 @@ async function handleAction(act: string, el: HTMLElement): Promise<void> {
         openWatchForm(w);
         render();
       }
+      break;
+    }
+    case 'copy-item': {
+      const it = exploreItems()[Number(ds.idx)];
+      if (!it) break;
+      const text = [it.title || it.text || '', it.url || ''].filter(Boolean).join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        toast('已复制标题和链接', 'ok');
+      } catch {
+        toast('复制失败，请手动选择复制', 'err');
+      }
+      break;
+    }
+    case 'copy-all-links': {
+      const urls = visibleExploreItems()
+        .map(({ it }) => it.url)
+        .filter(Boolean);
+      if (!urls.length) {
+        toast('当前结果里没有可复制的链接', 'info');
+        break;
+      }
+      try {
+        await navigator.clipboard.writeText(urls.join('\n'));
+        toast(`已复制 ${urls.length} 条链接`, 'ok');
+      } catch {
+        toast('复制失败，请检查浏览器剪贴板权限', 'err');
+      }
+      break;
+    }
+    case 'export-csv':
+      exportExploreCSV();
+      break;
+    case 'export-md':
+      exportExploreMD();
+      break;
+    case 'test-webhook': {
+      const input = $('#wf-webhook') as HTMLInputElement | null;
+      const url = (input?.value || '').trim();
+      if (!/^https?:\/\//i.test(url)) {
+        toast('先填一个 http(s) 开头的 Webhook 地址', 'err');
+        break;
+      }
+      const label = el.textContent || '发测试';
+      el.setAttribute('disabled', '');
+      el.textContent = '发送中…';
+      try {
+        await api('POST', '/api/webhook/test', { url });
+        toast('测试消息已发送，去群里看看收到没有', 'ok');
+      } catch (e) {
+        toast('发送失败：' + (e as Error).message, 'err');
+      } finally {
+        el.removeAttribute('disabled');
+        el.textContent = label;
+      }
+      break;
+    }
+    case 'watch-duplicate': {
+      const w = state.watches.find((x) => x.id === ds.id);
+      if (w) {
+        const copy = { ...w, id: '', name: (w.name || w.channel + ' ' + w.action) + ' 副本' };
+        openWatchForm(copy);
+        render();
+        $('#watch-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      break;
+    }
+    case 'export-watches': {
+      const payload = { exported_at: new Date().toISOString(), watches: state.watches };
+      downloadFile(`reach-studio-watches-${fmtStamp()}.json`, JSON.stringify(payload, null, 2), 'application/json');
+      toast(`已导出 ${state.watches.length} 个监控`, 'ok');
       break;
     }
     case 'copy': {

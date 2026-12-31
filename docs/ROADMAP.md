@@ -12,13 +12,17 @@
 - [x] Onboarding when `agent-reach` is not installed
 - [x] Release pipeline (GoReleaser), CI, install script, bilingual README
 
-## v0.2 — 打磨与信任 (next 1–2 weeks)
+## v0.2 — 打磨与信任 (shipped in v0.2.0)
 
-- [ ] Result tools: filter/sort, copy one item, export CSV / Markdown, "open all links"
-- [ ] Watch templates ("keyword radar", "account updates", "daily hot list") and one-click duplicate
-- [ ] Multiple webhooks per watch + test-webhook button
-- [ ] Better error surfaces: map error codes (`NEED_SETUP`, `NEED_LOGIN`, `RATE_LIMITED`, …) to one-click fixes
-- [ ] Settings: switch data dir, backup/restore watches, clear history
+- [x] Result tools: keyword filter, copy one item, copy all links, export CSV / Markdown
+- [x] One-click duplicate a watch
+- [x] Test-webhook button (sends one sample message from the watch form)
+- [x] Better error surfaces: map error codes / hints (`NEED_SETUP`, `NEED_LOGIN`, `RATE_LIMITED`, …) to one-click fixes
+- [x] Backup / restore watches (export & import JSON; import never overwrites existing watches)
+- [ ] Result tools: sort options and "open all links in new tabs"
+- [ ] Watch templates ("keyword radar", "account updates", "daily hot list")
+- [ ] Multiple webhooks per watch
+- [ ] Settings: switch data dir, clear history
 - [ ] UI: English / 日本語 localization following the system language; light theme follows `prefers-color-scheme`
 - [ ] Mobile-friendly layout for tablet/second-screen use
 
@@ -28,7 +32,7 @@
 - [ ] Watch digests: daily/weekly summary of new items via webhook (Feishu card format)
 - [ ] Command palette (⌘K) + keyboard shortcuts
 - [ ] Compare runs: show which items were newly added vs. seen
-- [ ] Import / export watch definitions (shareable JSON)
+- [x] Import / export watch definitions (shareable JSON — shipped in v0.2.0)
 - [ ] Optional: MCP server mode exposing explore + watches as tools for agents (streamable HTTP / stdio)
 
 ## v1.0 — 生态位
