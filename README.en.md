@@ -32,8 +32,9 @@ A local web console built on top of [Agent-Reach](https://github.com/Panniantong
 - **Channel overview** — enabled / verified-ready / needs-attention counts at a glance; one-click `check` and jump-to-playground on every channel card.
 - **One-click doctor** — triggers `agent-reach doctor` from the browser and shows each channel's problems with the official hint.
 - **Channel management** — enable (`add`) / remove (`remove`) channels; for channels that need login, copy `agent-reach login <channel>` or open it in a terminal.
-- **Search Playground** — parameter forms are generated from the `agent-reach channels` catalog, and results are rendered as readable cards: title, author, time, snippet, link. Filter results by keyword, copy one item's title and link, copy all links, or export CSV / Markdown.
-- **Daily Watches** — save any search as a watch: runs every day at a fixed time, reports only **new** items, keeps run history, and can push to Feishu / DingTalk or any JSON webhook — with a "send test message" button. Any watch can be duplicated with one click.
+- **Search Playground** — parameter forms are generated from the `agent-reach channels` catalog, and results are rendered as readable cards: title, author, time, snippet, link. Filter results by keyword, sort by default / newest / title, open all links in new tabs, copy one item's title and link, copy all links, or export CSV / Markdown.
+- **Daily Watches** — save any search as a watch: runs every day at a fixed time, reports only **new** items, keeps run history, and catches up a missed run once later the same day. Start from a template (keyword radar, daily hot list — generated from your live channel catalog). Push to Feishu / DingTalk or any JSON webhook, with multiple URLs per watch (one per line) and a "send test message" button. Any watch can be duplicated with one click.
+- **Command palette** — press `⌘K` (or `Ctrl K`) to jump between pages, create or edit a watch, re-run doctor, or copy the install prompt.
 - **Errors tell you what to do next** — expired login, channel not enabled, rate limits or timeouts come with a one-click fix button (open login window / enable channel) or a concrete next step instead of a bare error code.
 - **Backup & migration** — export your watches as JSON from Settings and import them on another machine; only settings are included, never credentials or the seen ledger.
 - **Local-first** — listens on `127.0.0.1` only, no network calls of its own, no telemetry, never stores credentials; logins still happen inside Agent-Reach's own browser profile.
@@ -99,7 +100,7 @@ reach-studio
 It prints the console URL and opens your browser:
 
 ```text
-  Reach Studio v0.2.0
+  Reach Studio v0.3.0
   Local console : http://127.0.0.1:30142
   Agent-Reach   : /home/you/.local/bin/agent-reach
   Data          : /home/you/.reach-studio
@@ -142,7 +143,7 @@ It prints the console URL and opens your browser:
 - The frontend is dependency-free TypeScript bundled with esbuild and embedded via `go:embed` — no Node needed at runtime.
 - The backend uses only the Go standard library. Channel actions and parameters come from the `agent-reach channels` JSON catalog, so new Agent-Reach releases are picked up automatically.
 - Every operation that runs `agent-reach` is an async job: `POST` returns a job id immediately and the UI polls `/api/jobs/{id}`.
-- Watches store each run as JSONL and keep a "seen" set per watch so notifications only contain new items (Feishu / DingTalk payloads are detected automatically, anything else gets generic JSON).
+- Watches store each run as JSONL and keep a "seen" set per watch so notifications only contain new items (Feishu / DingTalk payloads are detected automatically, anything else gets generic JSON; one URL per line notifies several chats at once). The scheduler ticks every 20 seconds and catches up a missed daily slot once later the same day.
 
 ## Data & security
 
@@ -172,11 +173,10 @@ No. It's a community-built third-party console. All credit for Agent-Reach goes 
 
 See [docs/ROADMAP.md](docs/ROADMAP.md). Near-term ideas:
 
-- [ ] Result filtering/sorting, copy single item, export CSV / Markdown
-- [ ] Watch templates ("keyword radar", "account updates") and multiple webhooks
-- [ ] Cron expressions and catch-up runs for missed schedules
-- [ ] Keyboard shortcuts and a command palette (⌘K)
-- [ ] English / Japanese UI following the system language
+- [x] Result filtering/sorting, open all links, copy single item, export CSV / Markdown (v0.2.0–v0.3.0)
+- [x] Watch templates (keyword radar / daily hot list), multiple webhooks, missed-schedule catch-up, ⌘K command palette (v0.3.0)
+- [ ] Daily / weekly watch digests and cron expressions
+- [ ] English / Japanese UI following the system language; light theme
 - [ ] Optional: an MCP mode exposing the playground and watches as tools for agents
 
 ## Development

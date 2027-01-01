@@ -2,7 +2,7 @@
 
 > Goal: be the default local GUI for Agent-Reach users — small, fast, trustworthy, and always in sync with the official CLI.
 
-## v0.1 — MVP (current)
+## v0.1 — MVP (shipped in v0.1.0)
 
 - [x] Go single binary, embedded frontend, `127.0.0.1:30142`, `-no-open` / `-port` / `-agent-reach` / `-data-dir`
 - [x] Overview: Agent-Reach detection + doctor summary + per-channel status cards
@@ -19,20 +19,20 @@
 - [x] Test-webhook button (sends one sample message from the watch form)
 - [x] Better error surfaces: map error codes / hints (`NEED_SETUP`, `NEED_LOGIN`, `RATE_LIMITED`, …) to one-click fixes
 - [x] Backup / restore watches (export & import JSON; import never overwrites existing watches)
-- [ ] Result tools: sort options and "open all links in new tabs"
-- [ ] Watch templates ("keyword radar", "account updates", "daily hot list")
-- [ ] Multiple webhooks per watch
+
+## v0.3 — 更强的自动化 (shipped in v0.3.0)
+
+- [x] Result tools: sort options (default / newest / title) and "open all links in new tabs"
+- [x] Watch templates ("keyword radar" for popular channels, "daily hot list" — built from the live catalog, never hard-coded)
+- [x] Multiple webhooks per watch (one URL per line, up to 10, one failure does not block the rest)
+- [x] Run a missed daily schedule once later the same day (catch-up on next start; a watch created after today's slot waits for tomorrow)
+- [x] Command palette (⌘K / Ctrl K) with keyboard navigation
+- [ ] Cron expressions
+- [ ] Watch digests: daily/weekly summary of new items via webhook (Feishu card format)
+- [ ] Compare runs: show which items were newly added vs. seen
 - [ ] Settings: switch data dir, clear history
 - [ ] UI: English / 日本語 localization following the system language; light theme follows `prefers-color-scheme`
 - [ ] Mobile-friendly layout for tablet/second-screen use
-
-## v0.3 — 更强的自动化 (2–6 weeks)
-
-- [ ] Cron expressions + "run missed schedule on startup"
-- [ ] Watch digests: daily/weekly summary of new items via webhook (Feishu card format)
-- [ ] Command palette (⌘K) + keyboard shortcuts
-- [ ] Compare runs: show which items were newly added vs. seen
-- [x] Import / export watch definitions (shareable JSON — shipped in v0.2.0)
 - [ ] Optional: MCP server mode exposing explore + watches as tools for agents (streamable HTTP / stdio)
 
 ## v1.0 — 生态位

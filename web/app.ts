@@ -14,6 +14,7 @@ interface ExploreState {
   error: string | null;
   running: boolean;
   filter: string;
+  sort: string;
 }
 
 interface WatchForm {
@@ -41,6 +42,7 @@ const state: {
   runs: Record<string, Json[] | undefined>;
   jobs: Record<string, Json>;
   toasts: { id: number; msg: string; kind: string }[];
+  palette: { open: boolean; query: string; index: number };
 } = {
   view: 'overview',
   overview: null,
@@ -48,11 +50,12 @@ const state: {
   catalogError: null,
   watches: [],
   history: [],
-  explore: { channel: '', action: '', params: {}, backend: '', jobId: null, result: null, error: null, running: false, filter: '' },
+  explore: { channel: '', action: '', params: {}, backend: '', jobId: null, result: null, error: null, running: false, filter: '', sort: 'default' },
   watchForm: null,
   runs: {},
   jobs: {},
   toasts: [],
+  palette: { open: false, query: '', index: 0 },
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document): T | null =>
@@ -70,6 +73,9 @@ const verLabel = (v: unknown): string => {
   if (!s) return '…';
   return s.startsWith('v') ? s : 'v' + s;
 };
+
+const INSTALL_LINE = '帮我安装 Agent Reach：https://raw.githubusercontent.com/Panniantong/Agent-Reach/main/docs/install.md';
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
 
 const VIEWS = ['overview', 'channels', 'explore', 'watches', 'settings'];
 function viewFromHash(): string {
@@ -320,6 +326,9 @@ function renderSidebar(): void {
       ).join('')}
     </nav>
     <div class="side-foot">
+      <button class="palette-trigger" type="button" data-act="palette-open" title="打开命令面板">
+        <span>命令面板</span><kbd>${IS_MAC ? '⌘K' : 'Ctrl K'}</kbd>
+      </button>
       <div class="side-meta">
         <span class="dot ${added ? 'dot-ok' : 'dot-dim'}"></span>
         ${added ? `已启用 ${added} 个渠道` : '尚未启用渠道'}
@@ -332,7 +341,7 @@ function renderSidebar(): void {
 // ── overview ────────────────────────────────────────────────────────────────
 
 function onboarding(reach: Json): string {
-  const installLine = '帮我安装 Agent Reach：https://raw.githubusercontent.com/Panniantong/Agent-Reach/main/docs/install.md';
+  const installLine = INSTALL_LINE;
   return `
     <div class="page-head"><div><h1>总览</h1><p class="sub">把 Agent-Reach 变成看得见、点得动的本地控制台。</p></div></div>
     <div class="onboard panel">
@@ -605,6 +614,16 @@ function visibleExploreItems(): { it: Json; idx: number }[] {
       .toLowerCase();
     if (hay.includes(q)) out.push({ it, idx });
   });
+  const sort = state.explore.sort || 'default';
+  if (sort === 'title') {
+    out.sort((a, b) => String(a.it.title || '').localeCompare(String(b.it.title || ''), 'zh-Hans-CN'));
+  } else if (sort === 'newest') {
+    const ts = (it: Json): number => {
+      const t = Date.parse(String(it.published_at || ''));
+      return isNaN(t) ? -Infinity : t;
+    };
+    out.sort((a, b) => ts(b.it) - ts(a.it));
+  }
   return out;
 }
 
@@ -745,10 +764,17 @@ function runResultHTML(res: Json | null, error: string | null): string {
     body = `<div class="items" id="ex-items">${exploreItemsHTML()}</div>`;
   } else {
     const vis = visibleExploreItems().length;
+    const sort = state.explore.sort || 'default';
     body = `<div class="result-tools">
         <input class="input result-filter" id="ex-filter" type="search" placeholder="筛选：标题 / 作者 / 正文" value="${esc(state.explore.filter)}" autocomplete="off" spellcheck="false" />
+        <select class="input result-sort" id="ex-sort" title="排序方式" aria-label="排序方式">
+          <option value="default" ${sort === 'default' ? 'selected' : ''}>默认排序</option>
+          <option value="newest" ${sort === 'newest' ? 'selected' : ''}>最新发布</option>
+          <option value="title" ${sort === 'title' ? 'selected' : ''}>标题 A→Z</option>
+        </select>
         <span class="muted small" id="ex-count">${vis} / ${items.length} 条</span>
         <div class="result-tools-actions">
+          <button class="btn btn-sm" type="button" data-act="open-all-links">新标签页打开全部</button>
           <button class="btn btn-sm" type="button" data-act="copy-all-links">复制全部链接</button>
           <button class="btn btn-sm" type="button" data-act="export-csv">导出 CSV</button>
           <button class="btn btn-sm" type="button" data-act="export-md">导出 Markdown</button>
@@ -873,9 +899,9 @@ function watchFormHTML(f: WatchForm): string {
           <input class="input" id="wf-daily" type="time" value="${esc(f.daily_at)}" />
         </label>
         <div class="field">
-          <span class="field-label">Webhook<span class="field-help">可选，飞书/钉钉/通用</span></span>
-          <div class="input-row">
-            <input class="input" id="wf-webhook" type="url" value="${esc(f.webhook)}" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
+          <span class="field-label">Webhook<span class="field-help">可选：每行一个，飞书 / 钉钉 / 通用</span></span>
+          <div class="input-row input-row-top">
+            <textarea class="input" id="wf-webhook" rows="2" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/...">${esc(f.webhook)}</textarea>
             <button class="btn btn-sm" type="button" data-act="test-webhook">发测试</button>
           </div>
         </div>
@@ -914,6 +940,118 @@ function runsHTML(watchId: string): string {
     .join('')}</div>`;
 }
 
+interface WatchTemplate {
+  key: string;
+  name: string;
+  title: string;
+  desc: string;
+  channel: string;
+  action: string;
+  params: Record<string, string>;
+  daily_at: string;
+}
+
+const TEMPLATE_LABELS: Record<string, string> = {
+  xiaohongshu: '小红书',
+  bilibili: 'B 站',
+  youtube: 'YouTube',
+  github: 'GitHub',
+  v2ex: 'V2EX',
+  web: '全网网页',
+  reddit: 'Reddit',
+  twitter: 'X / Twitter',
+  xueqiu: '雪球',
+  xiaoyuzhou: '小宇宙',
+  zhihu: '知乎',
+  weibo: '微博',
+  douyin: '抖音',
+  linkedin: 'LinkedIn',
+  boss: 'Boss 直聘',
+};
+
+const TEMPLATE_KEYWORDS: Record<string, string> = {
+  xiaohongshu: 'AI 工具',
+  bilibili: 'AI 编程',
+  youtube: 'AI agent',
+  github: 'agent',
+  v2ex: '开源',
+  web: 'AI 工具',
+  reddit: 'selfhosted',
+  twitter: 'AI agents',
+  zhihu: 'AI 工具',
+  xueqiu: 'AI',
+  xiaoyuzhou: 'AI',
+};
+
+// Keyword-radar templates only for the channels most people watch first, in
+// this order. Everything is looked up in the live catalog from
+// `agent-reach channels`, so a template never offers an action the installed
+// CLI does not have.
+const TEMPLATE_CHANNEL_ORDER = ['xiaohongshu', 'bilibili', 'github', 'web', 'youtube', 'v2ex', 'reddit', 'twitter'];
+
+function watchTemplates(): WatchTemplate[] {
+  const chs: Json[] = state.catalog?.channels || [];
+  const byName: Record<string, Json> = {};
+  for (const c of chs) byName[c.name] = c;
+  const out: WatchTemplate[] = [];
+  for (const name of TEMPLATE_CHANNEL_ORDER) {
+    const c = byName[name];
+    if (!c) continue;
+    const acts: Json[] = c.actions || [];
+    const search = acts.find((a) => /search|query/i.test(String(a.name)));
+    const qp = (search?.params || []).find((p: Json) => ['query', 'keyword', 'q'].includes(String(p.name)));
+    if (!search || !qp) continue;
+    const kw = TEMPLATE_KEYWORDS[name] || 'AI';
+    const label = TEMPLATE_LABELS[name] || name;
+    out.push({
+      key: `kw:${name}`,
+      name: `${label} · ${kw} 选题雷达`,
+      title: `${label} · ${kw}`,
+      desc: '每天搜一次，只报新内容',
+      channel: name,
+      action: search.name,
+      params: { [qp.name]: kw },
+      daily_at: '08:30',
+    });
+  }
+  for (const c of chs) {
+    const acts: Json[] = c.actions || [];
+    const hot = acts.find((a) => /hot|trending|popular|rank|top/i.test(String(a.name)) || /热门|热榜|热搜/.test(String(a.help || '')));
+    if (!hot || (hot.params || []).some((p: Json) => p.required)) continue;
+    const label = TEMPLATE_LABELS[c.name] || c.name;
+    out.push({
+      key: `hot:${c.name}`,
+      name: `${label} · 每日热榜`,
+      title: `${label} · 每日热榜`,
+      desc: String(hot.help || '每天看一眼热门，只报新上榜'),
+      channel: c.name,
+      action: hot.name,
+      params: {},
+      daily_at: '08:30',
+    });
+  }
+  return out;
+}
+
+function templatesHTML(): string {
+  const tpls = watchTemplates();
+  if (!tpls.length) return '';
+  return `<div class="panel templates-panel">
+      <div class="panel-title">从模板开始<span class="tpl-sub">点一下自动填好渠道、动作和关键词，保存前都能改</span></div>
+      <div class="templates-grid">
+        ${tpls
+          .map(
+            (t) => `<button class="template-card" type="button" data-act="use-template" data-key="${esc(t.key)}">
+            <span class="template-title">${esc(t.title)}</span>
+            <span class="template-desc">${esc(t.desc)}</span>
+            <span class="template-meta">每天 ${esc(t.daily_at)} · ${esc(t.channel)} ${esc(t.action)}</span>
+          </button>`,
+          )
+          .join('')}
+      </div>
+    </div>`;
+}
+
 function viewWatches(): string {
   const wf = state.watchForm;
   const list = state.watches;
@@ -924,6 +1062,9 @@ function viewWatches(): string {
           const statusCls = lastOK === undefined ? 'muted' : lastOK ? 'ok' : 'err';
           const statusTxt = lastOK === undefined ? '还没跑过' : lastOK ? '正常' : '上次失败';
           const params = Object.values(w.params || {}).join(' ');
+          const hookCount = String(w.webhook || '')
+            .split('\n')
+            .filter((x) => x.trim()).length;
           return `
           <div class="panel watch-card">
             <div class="watch-head">
@@ -933,7 +1074,7 @@ function viewWatches(): string {
               </div>
               <div class="watch-sched">
                 ${w.daily_at ? `<span class="pill pill-info"><i></i>每天 ${esc(w.daily_at)}</span>` : `<span class="pill pill-muted"><i></i>仅手动</span>`}
-                ${w.webhook ? `<span class="pill pill-muted"><i></i>Webhook</span>` : ''}
+                ${hookCount ? `<span class="pill pill-muted"><i></i>Webhook${hookCount > 1 ? ` ×${hookCount}` : ''}</span>` : ''}
               </div>
             </div>
             <div class="watch-stats">
@@ -961,10 +1102,11 @@ function viewWatches(): string {
 
   return `
     <div class="page-head">
-      <div><h1>监控</h1><p class="sub">每天定时跑同一条查询，只报新增内容。</p></div>
+      <div><h1>监控</h1><p class="sub">每天定时跑同一条查询，只报新增内容；错过时间当天会补跑一次。</p></div>
       <div class="head-actions"><button class="btn btn-primary" data-act="new-watch">＋ 新建监控</button></div>
     </div>
     ${wf ? watchFormHTML(wf) : ''}
+    ${wf ? '' : templatesHTML()}
     <div class="watch-list">${cards}</div>`;
 }
 
@@ -1060,6 +1202,13 @@ function bindView(): void {
   if (exFilter) {
     exFilter.addEventListener('input', () => {
       state.explore.filter = exFilter.value;
+      applyExploreFilter();
+    });
+  }
+  const exSort = $('#ex-sort') as HTMLSelectElement | null;
+  if (exSort) {
+    exSort.addEventListener('change', () => {
+      state.explore.sort = exSort.value;
       applyExploreFilter();
     });
   }
@@ -1178,22 +1327,223 @@ async function submitWatchForm(): Promise<void> {
   }
 }
 
+async function navigateTo(view: string): Promise<void> {
+  go(view);
+  render();
+  if (view === 'overview') {
+    await loadOverview();
+    render();
+  }
+  if (view === 'explore' && !state.catalog && state.overview?.reach?.found) {
+    await loadCatalog();
+    render();
+  }
+}
+
+async function runDoctorJob(): Promise<void> {
+  await startJob('/api/doctor', {}, async (job) => {
+    await loadOverview();
+    render();
+    const env = job.result?.envelope;
+    toast(env?.ok ? '体检完成，渠道状态已更新' : '体检返回错误：' + (env?.error?.message || job.error || ''), env?.ok ? 'ok' : 'err');
+  });
+}
+
+async function copyText(text: string, okMsg: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(okMsg, 'ok');
+  } catch {
+    toast('复制失败，请手动选择复制', 'err');
+  }
+}
+
+// ── command palette (⌘K / Ctrl K) ───────────────────────────────────────────
+
+interface PaletteCmd {
+  id: string;
+  group: string;
+  label: string;
+  run: () => void | Promise<void>;
+}
+
+function paletteCommands(): PaletteCmd[] {
+  const cmds: PaletteCmd[] = NAV.map((n) => ({
+    id: 'nav:' + n.id,
+    group: '前往',
+    label: n.label,
+    run: () => navigateTo(n.id),
+  }));
+  cmds.push(
+    {
+      id: 'act:new-watch',
+      group: '操作',
+      label: '新建监控',
+      run: () => {
+        go('watches');
+        openWatchForm();
+        render();
+        $('#watch-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+    },
+    { id: 'act:doctor', group: '操作', label: '刷新体检', run: () => runDoctorJob() },
+    {
+      id: 'act:recheck',
+      group: '操作',
+      label: '重新检测 Agent-Reach',
+      run: async () => {
+        await refreshAll();
+        toast('已重新检测', 'info');
+      },
+    },
+    {
+      id: 'act:catalog',
+      group: '操作',
+      label: '刷新渠道目录',
+      run: async () => {
+        await loadCatalog(true);
+        render();
+        toast('渠道目录已刷新', 'ok');
+      },
+    },
+    {
+      id: 'act:install',
+      group: '操作',
+      label: '复制 Agent-Reach 安装指令',
+      run: () => copyText(INSTALL_LINE, '已复制安装指令，发给你的 AI Agent 即可'),
+    },
+    {
+      id: 'act:github',
+      group: '链接',
+      label: '打开项目 GitHub 仓库',
+      run: () => {
+        window.open('https://github.com/fangwenhe88/agent-reach-studio', '_blank', 'noopener,noreferrer');
+      },
+    },
+  );
+  for (const w of state.watches) {
+    const name = String(w.name || `${w.channel} ${w.action}`);
+    cmds.push({
+      id: 'watch:' + w.id,
+      group: '监控',
+      label: '编辑监控：' + name,
+      run: () => {
+        go('watches');
+        openWatchForm(w);
+        render();
+        $('#watch-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+    });
+  }
+  return cmds;
+}
+
+function paletteFiltered(): PaletteCmd[] {
+  const q = state.palette.query.trim().toLowerCase();
+  const all = paletteCommands();
+  if (!q) return all;
+  return all.filter((c) => `${c.group} ${c.label}`.toLowerCase().includes(q));
+}
+
+function paletteListHTML(items: PaletteCmd[]): string {
+  if (!items.length) return `<div class="palette-empty">没有匹配的命令</div>`;
+  const active = Math.min(state.palette.index, items.length - 1);
+  return items
+    .map(
+      (c, i) =>
+        `<button type="button" class="palette-item${i === active ? ' active' : ''}" data-act="palette-run" data-pid="${esc(c.id)}"><span class="palette-group">${esc(c.group)}</span><span class="palette-label">${esc(c.label)}</span></button>`,
+    )
+    .join('');
+}
+
+function updatePaletteList(): void {
+  const list = $('#palette-list');
+  if (!list) return;
+  const items = paletteFiltered();
+  if (state.palette.index >= items.length) state.palette.index = Math.max(0, items.length - 1);
+  list.innerHTML = paletteListHTML(items);
+  list.querySelector('.palette-item.active')?.scrollIntoView({ block: 'nearest' });
+}
+
+function openPalette(): void {
+  state.palette = { open: true, query: '', index: 0 };
+  const box = $('#palette');
+  if (!box) return;
+  box.hidden = false;
+  box.innerHTML = `<div class="palette-backdrop" data-act="palette-close"></div>
+    <div class="palette-box" role="dialog" aria-modal="true" aria-label="命令面板">
+      <div class="palette-head">
+        <span class="palette-badge">命令</span>
+        <input class="palette-input" id="palette-input" type="text" placeholder="输入命令，或搜索监控…" autocomplete="off" spellcheck="false" />
+        <kbd class="palette-kbd">Esc</kbd>
+      </div>
+      <div class="palette-list" id="palette-list">${paletteListHTML(paletteFiltered())}</div>
+    </div>`;
+  const inp = $('#palette-input') as HTMLInputElement | null;
+  if (inp) {
+    inp.focus();
+    inp.addEventListener('input', () => {
+      state.palette.query = inp.value;
+      state.palette.index = 0;
+      updatePaletteList();
+    });
+  }
+}
+
+function closePalette(): void {
+  state.palette.open = false;
+  state.palette.query = '';
+  state.palette.index = 0;
+  const box = $('#palette');
+  if (box) {
+    box.hidden = true;
+    box.innerHTML = '';
+  }
+}
+
+function movePalette(delta: number): void {
+  const items = paletteFiltered();
+  if (!items.length) return;
+  state.palette.index = (state.palette.index + delta + items.length) % items.length;
+  updatePaletteList();
+}
+
+function runPaletteSelection(): void {
+  const items = paletteFiltered();
+  if (!items.length) return;
+  const cmd = items[Math.min(state.palette.index, items.length - 1)];
+  closePalette();
+  void cmd.run();
+}
+
+document.addEventListener('keydown', (ev) => {
+  if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'k') {
+    ev.preventDefault();
+    if (state.palette.open) closePalette();
+    else openPalette();
+    return;
+  }
+  if (!state.palette.open) return;
+  if (ev.isComposing) return;
+  if (ev.key === 'Escape') {
+    ev.preventDefault();
+    closePalette();
+  } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    movePalette(ev.key === 'ArrowDown' ? 1 : -1);
+  } else if (ev.key === 'Enter') {
+    ev.preventDefault();
+    runPaletteSelection();
+  }
+});
+
 // ── global click delegation ─────────────────────────────────────────────────
 
 async function handleAction(act: string, el: HTMLElement): Promise<void> {
   const ds = el.dataset;
   switch (act) {
     case 'nav':
-      go(ds.view || 'overview');
-      render();
-      if (state.view === 'overview') {
-        await loadOverview();
-        render();
-      }
-      if (state.view === 'explore' && !state.catalog && state.overview?.reach?.found) {
-        await loadCatalog();
-        render();
-      }
+      await navigateTo(ds.view || 'overview');
       break;
     case 'recheck':
       await refreshAll();
@@ -1205,12 +1555,7 @@ async function handleAction(act: string, el: HTMLElement): Promise<void> {
       toast('渠道目录已刷新', 'ok');
       break;
     case 'run-doctor':
-      await startJob('/api/doctor', {}, async (job) => {
-        await loadOverview();
-        render();
-        const env = job.result?.envelope;
-        toast(env?.ok ? '体检完成，渠道状态已更新' : '体检返回错误：' + (env?.error?.message || job.error || ''), env?.ok ? 'ok' : 'err');
-      });
+      await runDoctorJob();
       break;
     case 'check': {
       const channel = ds.channel || '';
@@ -1332,6 +1677,19 @@ async function handleAction(act: string, el: HTMLElement): Promise<void> {
       openWatchForm();
       render();
       break;
+    case 'use-template': {
+      const t = watchTemplates().find((x) => x.key === ds.key);
+      if (!t) {
+        toast('这个模板已经不可用，请先刷新渠道目录', 'info');
+        break;
+      }
+      openWatchForm({ name: t.name, channel: t.channel, action: t.action, params: t.params, daily_at: t.daily_at, webhook: '' });
+      render();
+      $('#watch-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const nameInput = $('#wf-name') as HTMLInputElement | null;
+      nameInput?.focus();
+      break;
+    }
     case 'close-watch-form':
       state.watchForm = null;
       render();
@@ -1421,6 +1779,20 @@ async function handleAction(act: string, el: HTMLElement): Promise<void> {
       }
       break;
     }
+    case 'open-all-links': {
+      const urls = visibleExploreItems()
+        .map(({ it }) => it.url)
+        .filter(Boolean);
+      if (!urls.length) {
+        toast('当前结果里没有可打开的链接', 'info');
+        break;
+      }
+      for (const u of urls) {
+        window.open(String(u), '_blank', 'noopener,noreferrer');
+      }
+      toast(`已请求打开 ${urls.length} 个标签页；如果只开了几个，请允许本站点弹出窗口`, 'info');
+      break;
+    }
     case 'export-csv':
       exportExploreCSV();
       break;
@@ -1428,20 +1800,41 @@ async function handleAction(act: string, el: HTMLElement): Promise<void> {
       exportExploreMD();
       break;
     case 'test-webhook': {
-      const input = $('#wf-webhook') as HTMLInputElement | null;
-      const url = (input?.value || '').trim();
-      if (!/^https?:\/\//i.test(url)) {
+      const input = $('#wf-webhook') as HTMLTextAreaElement | null;
+      const urls = (input?.value || '')
+        .split('\n')
+        .map((x) => x.trim())
+        .filter(Boolean);
+      if (!urls.length) {
         toast('先填一个 http(s) 开头的 Webhook 地址', 'err');
+        break;
+      }
+      const bad = urls.findIndex((u) => !/^https?:\/\//i.test(u));
+      if (bad >= 0) {
+        toast(`第 ${bad + 1} 行不是 http(s) 开头的地址`, 'err');
         break;
       }
       const label = el.textContent || '发测试';
       el.setAttribute('disabled', '');
       el.textContent = '发送中…';
+      let ok = 0;
+      const errs: string[] = [];
       try {
-        await api('POST', '/api/webhook/test', { url });
-        toast('测试消息已发送，去群里看看收到没有', 'ok');
-      } catch (e) {
-        toast('发送失败：' + (e as Error).message, 'err');
+        for (const url of urls) {
+          try {
+            await api('POST', '/api/webhook/test', { url });
+            ok++;
+          } catch (e) {
+            errs.push((e as Error).message);
+          }
+        }
+        if (ok === urls.length) {
+          toast(urls.length > 1 ? `${ok} 个 Webhook 都发送成功了，去群里看看` : '测试消息已发送，去群里看看收到没有', 'ok');
+        } else if (ok) {
+          toast(`${ok} 个成功，${errs.length} 个失败：${errs[0]}`, 'info');
+        } else {
+          toast('发送失败：' + errs[0], 'err');
+        }
       } finally {
         el.removeAttribute('disabled');
         el.textContent = label;
@@ -1491,6 +1884,18 @@ async function handleAction(act: string, el: HTMLElement): Promise<void> {
       } catch (e) {
         toast((e as Error).message, 'err');
       }
+      break;
+    }
+    case 'palette-open':
+      openPalette();
+      break;
+    case 'palette-close':
+      closePalette();
+      break;
+    case 'palette-run': {
+      const cmd = paletteCommands().find((c) => c.id === ds.pid);
+      closePalette();
+      if (cmd) void cmd.run();
       break;
     }
     default:

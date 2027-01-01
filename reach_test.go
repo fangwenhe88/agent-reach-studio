@@ -92,21 +92,50 @@ func TestItemKeyAndTruncate(t *testing.T) {
 }
 
 func TestWatchDue(t *testing.T) {
-	now := time.Date(2026, 12, 31, 9, 30, 15, 0, time.Local)
+	day := time.Date(2026, 12, 31, 9, 30, 15, 0, time.Local)
 	w := &Watch{DailyAt: "09:30"}
-	if !watchDue(w, now) {
+	if !watchDue(w, day) {
 		t.Fatal("expected watch to be due at 09:30")
 	}
-	if watchDue(w, now.Add(time.Minute)) {
-		t.Fatal("watch should not be due at 09:31")
+	// A missed minute is caught up once later the same day.
+	if !watchDue(w, day.Add(time.Hour)) {
+		t.Fatal("expected missed schedule to be caught up later the same day")
 	}
-	w.LastScheduledDate = "2026-12-31"
-	if watchDue(w, now) {
+	// Before the scheduled minute it is not due yet.
+	if watchDue(w, time.Date(2026, 12, 31, 9, 29, 30, 0, time.Local)) {
+		t.Fatal("watch should not be due before its scheduled minute")
+	}
+	// Still only once per day.
+	if watchDue(&Watch{DailyAt: "09:30", LastScheduledDate: "2026-12-31"}, day.Add(2*time.Hour)) {
 		t.Fatal("watch should not run twice on the same day")
 	}
-	w2 := &Watch{}
-	if watchDue(w2, now) {
+	// Created after today's slot: wait until tomorrow's slot.
+	late := &Watch{DailyAt: "09:30", CreatedAt: time.Date(2026, 12, 31, 10, 0, 0, 0, time.Local)}
+	if watchDue(late, day.Add(2*time.Hour)) {
+		t.Fatal("watch created after its slot should not catch up today")
+	}
+	if !watchDue(late, time.Date(2027, 1, 1, 9, 30, 5, 0, time.Local)) {
+		t.Fatal("late-created watch should be due on the next day's slot")
+	}
+	if watchDue(&Watch{DailyAt: "25:00"}, day) {
+		t.Fatal("invalid daily_at should never be due")
+	}
+	if watchDue(&Watch{}, day) {
 		t.Fatal("manual-only watch should never be due")
+	}
+}
+
+func TestWebhookURLs(t *testing.T) {
+	raw := " https://a.example/hook\n\nhttps://b.example/hook \r\n"
+	got := webhookURLs(raw)
+	if len(got) != 2 || got[0] != "https://a.example/hook" || got[1] != "https://b.example/hook" {
+		t.Fatalf("webhookURLs = %#v", got)
+	}
+	if len(webhookURLs("  \n ")) != 0 {
+		t.Fatal("blank webhook should yield no URLs")
+	}
+	if validWebhookURL("ftp://x") || !validWebhookURL("http://x") || !validWebhookURL("https://x") {
+		t.Fatal("validWebhookURL scheme check failed")
 	}
 }
 

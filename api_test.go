@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -276,5 +277,70 @@ func TestWebhookTestEndpoint(t *testing.T) {
 	}
 	if code := doJSON(t, "POST", srv.URL+"/api/webhook/test", map[string]string{"url": "http://127.0.0.1:1/nope"}, &okResp); code != 502 || okResp.OK {
 		t.Fatalf("unreachable webhook status = %d, resp = %+v", code, okResp)
+	}
+}
+
+func TestWatchMultiWebhook(t *testing.T) {
+	srv, _ := newTestServer(t)
+	defer srv.Close()
+
+	var mu sync.Mutex
+	hits := map[string]int{}
+	hookA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits["a"]++
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hookA.Close()
+	hookB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits["b"]++
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hookB.Close()
+
+	// Invalid line is rejected.
+	if code := doJSON(t, "POST", srv.URL+"/api/watches", map[string]any{
+		"name": "bad hooks", "channel": "demo", "action": "search", "params": map[string]string{"query": "ai"},
+		"webhook": hookA.URL + "\nftp://nope",
+	}, nil); code != 400 {
+		t.Fatalf("invalid second webhook status = %d, want 400", code)
+	}
+
+	// Two URLs on separate lines are stored (normalised) and both get notified.
+	if code := doJSON(t, "POST", srv.URL+"/api/watches", map[string]any{
+		"name": "双通道", "channel": "demo", "action": "search", "params": map[string]string{"query": "ai"},
+		"webhook": "  " + hookA.URL + " \n\n" + hookB.URL + "  ",
+	}, nil); code != 200 {
+		t.Fatalf("save multi-webhook watch status = %d", code)
+	}
+	var list struct {
+		Watches []*Watch `json:"watches"`
+	}
+	doJSON(t, "GET", srv.URL+"/api/watches", nil, &list)
+	if len(list.Watches) != 1 || list.Watches[0].Webhook != hookA.URL+"\n"+hookB.URL {
+		t.Fatalf("stored webhook = %+v", list.Watches)
+	}
+	var job apiJob
+	if code := doJSON(t, "POST", srv.URL+"/api/watches/"+list.Watches[0].ID+"/run", nil, &job); code != 202 {
+		t.Fatalf("run status = %d", code)
+	}
+	done := waitJob(t, srv.URL, job.ID)
+	if done.Status != "done" {
+		t.Fatalf("run job = %+v", done)
+	}
+	var res WatchRunResult
+	if err := json.Unmarshal(done.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK || len(res.NewItems) != 1 || !res.Notified || res.NotifyErr != "" {
+		t.Fatalf("run result = %+v", res)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if hits["a"] != 1 || hits["b"] != 1 {
+		t.Fatalf("webhook hits = %v, want one each", hits)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -148,9 +149,16 @@ func (m *WatchManager) Save(in *Watch) (*Watch, error) {
 	if in.DailyAt != "" && !dailyAtRE.MatchString(in.DailyAt) {
 		return nil, errors.New("daily_at must be HH:MM (24h) or empty")
 	}
-	if in.Webhook != "" && !strings.HasPrefix(in.Webhook, "http://") && !strings.HasPrefix(in.Webhook, "https://") {
-		return nil, errors.New("webhook must be an http(s) URL")
+	hooks := webhookURLs(in.Webhook)
+	if len(hooks) > 10 {
+		return nil, errors.New("at most 10 webhooks per watch")
 	}
+	for _, u := range hooks {
+		if !validWebhookURL(u) {
+			return nil, errors.New("each webhook must be an http(s) URL")
+		}
+	}
+	in.Webhook = strings.Join(hooks, "\n")
 	if in.Params == nil {
 		in.Params = map[string]string{}
 	}
@@ -207,15 +215,45 @@ func (m *WatchManager) Runs(id string, limit int) []RunRecord {
 	return readJSONLLast[RunRecord](m.runsPath(id), limit)
 }
 
-// watchDue reports whether a watch should fire on its daily schedule.
+// watchDue reports whether a watch should fire now. Besides the exact HH:MM
+// minute it also catches up a missed run once later the same day (for example
+// when Reach Studio was not running at the scheduled minute), as long as the
+// watch already existed at that time. LastScheduledDate stops a second run on
+// the same day.
 func watchDue(w *Watch, now time.Time) bool {
-	if w.DailyAt == "" {
+	if w.DailyAt == "" || !dailyAtRE.MatchString(w.DailyAt) {
 		return false
 	}
-	if now.Format("15:04") != w.DailyAt {
+	if w.LastScheduledDate == now.Format("2006-01-02") {
 		return false
 	}
-	return w.LastScheduledDate != now.Format("2006-01-02")
+	hh, _ := strconv.Atoi(w.DailyAt[:2])
+	mm, _ := strconv.Atoi(w.DailyAt[3:])
+	sched := time.Date(now.Year(), now.Month(), now.Day(), hh, mm, 0, 0, now.Location())
+	if now.Before(sched) {
+		return false
+	}
+	// A watch created after today's scheduled time starts tomorrow.
+	if !w.CreatedAt.IsZero() && w.CreatedAt.After(sched) {
+		return false
+	}
+	return true
+}
+
+// webhookURLs splits the stored webhook field into individual URLs. The field
+// holds one URL per line so a watch can notify several chats at once.
+func webhookURLs(raw string) []string {
+	var out []string
+	for _, line := range strings.Split(raw, "\n") {
+		if u := strings.TrimSpace(line); u != "" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func validWebhookURL(u string) bool {
+	return strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")
 }
 
 // mergeSeen adds new keys to the ledger and reports which ones were new.
@@ -349,13 +387,25 @@ func (m *WatchManager) Run(ctx context.Context, id, trigger string) (*WatchRunRe
 		return nil, errors.New("watch was deleted while running")
 	}
 
-	// Notify outside the lock.
-	if res.OK && len(res.NewItems) > 0 && w.Webhook != "" {
-		notified, nerr := sendWebhook(ctx, w.Webhook, w.Name, res.NewItems)
-		res.Notified = notified
-		if nerr != nil {
-			res.NotifyErr = nerr.Error()
+	// Notify outside the lock. One URL per line; every configured chat gets the
+	// same message, and a failure in one does not stop the others.
+	hooks := webhookURLs(w.Webhook)
+	if res.OK && len(res.NewItems) > 0 && len(hooks) > 0 {
+		var errs []string
+		for i, hook := range hooks {
+			ok, herr := sendWebhook(ctx, hook, w.Name, res.NewItems)
+			if ok {
+				res.Notified = true
+			}
+			if herr != nil {
+				if len(hooks) > 1 {
+					errs = append(errs, fmt.Sprintf("webhook #%d: %v", i+1, herr))
+				} else {
+					errs = append(errs, herr.Error())
+				}
+			}
 		}
+		res.NotifyErr = strings.Join(errs, "; ")
 	}
 	return res, nil
 }
